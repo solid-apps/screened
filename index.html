@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>screened</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.json">
+<style>
+  :root{ --slate:#2a3140; --accent:#ea580c; --line:#e2e6eb; --mut:#6b7480; --bad:#b91c1c; --star:#eab308; }
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1f2733;background:#f4f6f8}
+  .top{display:flex;align-items:center;gap:.6rem;background:var(--slate);color:#fff;padding:.7rem 1rem}
+  .top b{font-weight:800;letter-spacing:.04em}
+  .top a{margin-left:auto;color:#aeb6c2;text-decoration:none;font-size:.85rem}
+  .wrap{max-width:680px;margin:0 auto;padding:1rem}
+  .bar{display:flex;align-items:center;gap:.6rem;margin-bottom:1rem;flex-wrap:wrap}
+  .bar h2{margin:0;font-size:1.2rem}
+  .stats{color:var(--mut);font-size:.88rem}
+  .spacer{flex:1}
+  .chip{background:#fff;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.83rem;cursor:pointer;color:var(--ink)}
+  .chip.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+  button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:.5rem 1rem;font:inherit;font-weight:600;cursor:pointer}
+  button.ghost{background:#fff;color:#1f2733;border:1px solid var(--line);font-weight:500}
+  input{font:inherit;border:1px solid var(--line);border-radius:8px;padding:.5rem .6rem}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:.9rem 1rem;margin-bottom:1rem}
+  .muted{color:var(--mut)}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{background:#fff;color:#1f2733;font-weight:500;border:0;border-right:1px solid var(--line);padding:.45rem .8rem}
+  .seg button:last-child{border-right:0}
+  .seg button.on{background:var(--accent);color:#fff}
+  .form-grid{display:grid;grid-template-columns:1fr;gap:.5rem;margin-top:.6rem}
+  .row2{display:flex;gap:.5rem;flex-wrap:wrap}
+  .row2 .yr{width:6rem}.row2 .dt{width:11rem}
+  .stars{font-size:1.4rem;letter-spacing:.1rem;cursor:default;user-select:none}
+  .stars .s{cursor:pointer;color:#d4d8de}
+  .stars .s.on{color:var(--star)}
+  .item{display:flex;align-items:flex-start;gap:.7rem;background:#fff;border:1px solid var(--line);border-radius:10px;padding:.6rem .8rem;margin-bottom:.4rem;cursor:pointer}
+  .item .body{flex:1;min-width:0}
+  .item .t{font-weight:600}
+  .item .meta{font-size:.8rem;color:var(--mut)}
+  .item .kind{font-size:.66rem;text-transform:uppercase;letter-spacing:.04em;background:#f0ece7;color:var(--accent);padding:.08rem .45rem;border-radius:999px;margin-left:.35rem}
+  .item .rt{color:var(--star);font-size:.95rem;white-space:nowrap}
+  .item .note{font-size:.85rem;color:var(--mut);margin-top:.15rem}
+  .item .del{background:none;border:0;color:var(--mut);cursor:pointer;font-size:.95rem;padding:.1rem .3rem}
+  .item .del:hover{color:var(--bad)}
+  .toast{position:fixed;left:50%;bottom:1.2rem;transform:translateX(-50%);background:var(--slate);color:#fff;padding:.5rem 1rem;border-radius:9px;font-size:.88rem;opacity:0;transition:opacity .2s;pointer-events:none}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div class="top"><b>screened</b><a href="../../../">&uarr; root</a></div>
+<div class="wrap"><div id="app"></div></div>
+<div class="toast" id="toast"></div>
+
+<script src="https://unpkg.com/xlogin"></script>
+<script>
+// screened - log the films & TV you've watched, Letterboxd-style, on your pod.
+// Each entry is a schema:WatchAction (object = Movie/TVSeries, reviewRating,
+// startTime, description) in one public JSON-LD list at /public/screened/.
+"use strict";
+var PIM = "http://www.w3.org/ns/pim/space#";
+var app = document.getElementById("app"), toastEl = document.getElementById("toast");
+var STORAGE = null, DOCURL = null;
+var ENTRIES = [], filter = "all", editing = null;
+var form = { title:"", kind:"film", year:"", rating:0, date:"", note:"" };
+
+function authFetch(u,o){ return ((window.xlogin && window.xlogin.authFetch) || fetch)(u,o); }
+function me(){ return window.xlogin && window.xlogin.id; }
+function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];}); }
+function idOf(v){ return typeof v==="string"?v:(v&&v["@id"])||null; }
+function valOf(v){ if(v==null)return null;if(typeof v!=="object")return v;if(Array.isArray(v))return v.length?valOf(v[0]):null;return v["@value"]||v["@id"]||null; }
+function subjects(d){ return Array.isArray(d["@graph"])?d["@graph"]:(Array.isArray(d)?d:[d]); }
+function today(){ return new Date().toISOString().slice(0,10); }
+function uid(){ return "w-"+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
+
+function getLd(u){ return authFetch(u,{headers:{Accept:"application/ld+json"}}).then(function(r){return r.ok?r.json().catch(function(){return null;}):null;}).catch(function(){return null;}); }
+function ensureContainer(u){ return authFetch(u,{method:"HEAD"}).then(function(r){if(r.ok)return;return authFetch(u,{method:"PUT",headers:{"Content-Type":"text/turtle","Link":'<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"'},body:""});}).catch(function(){}); }
+function discoverStorage(webid){
+  return getLd(webid.replace(/#.*$/,"")).then(function(doc){
+    if(doc){var s=subjects(doc)[0]||{};var id=valOf(s["pim:storage"]||s[PIM+"storage"]||s["storage"]);if(id){try{return new URL(id,webid).href.replace(/\/?$/,"/");}catch(e){}}}
+    return new URL(webid).origin+"/";
+  }).catch(function(){try{return new URL(webid).origin+"/";}catch(e){return null;}});
+}
+
+function parseEntry(e){
+  var obj = e["schema:object"] || {};
+  var ot = JSON.stringify(obj["@type"] || e["@type"] || "");
+  var rr = e["schema:reviewRating"];
+  return {
+    id: (e["@id"]||"#"+uid()).replace(/^#/,""),
+    title: valOf(obj["schema:name"]) || valOf(e["schema:name"]) || "",
+    kind: /TVSeries|TVSeason|TVEpisode|TVSeries/i.test(ot) ? "tv" : "film",
+    year: valOf(obj["schema:datePublished"]) || "",
+    date: valOf(e["schema:startTime"]) || valOf(e["schema:startDate"]) || "",
+    rating: Math.round(+(valOf(rr && rr["schema:ratingValue"]) || (typeof rr==="number"?rr:0)) || 0),
+    note: valOf(e["schema:description"]) || ""
+  };
+}
+function buildEntry(en){
+  var node = {
+    "@id":"#"+en.id, "@type":"schema:WatchAction",
+    "schema:object": Object.assign({ "@type": en.kind==="tv"?"schema:TVSeries":"schema:Movie", "schema:name": en.title }, en.year?{"schema:datePublished":String(en.year)}:{}),
+    "schema:startTime": en.date || today()
+  };
+  if(en.rating) node["schema:reviewRating"] = { "@type":"schema:Rating", "schema:ratingValue": en.rating, "schema:bestRating": 5 };
+  if(en.note) node["schema:description"] = en.note;
+  return node;
+}
+function buildDoc(){
+  return { "@context":{schema:"https://schema.org/"}, "@id":"#this", "@type":"schema:ItemList", "schema:name":"Screened",
+    "schema:itemListElement": ENTRIES.map(buildEntry) };
+}
+function load(){
+  return getLd(DOCURL).then(function(doc){
+    if(!doc){ ENTRIES=[]; return; }
+    var s = subjects(doc).filter(function(n){return (n["@id"]||"").indexOf("#this")>=0;})[0] || subjects(doc)[0] || {};
+    var items = s["schema:itemListElement"] || []; if(!Array.isArray(items)) items=[items];
+    ENTRIES = items.map(parseEntry).filter(function(e){return e.title;});
+  });
+}
+function save(){
+  return ensureContainer(DOCURL.replace(/[^/]*$/,"")).then(function(){
+    return authFetch(DOCURL,{method:"PUT",headers:{"Content-Type":"application/ld+json"},body:JSON.stringify(buildDoc(),null,2)});
+  }).then(function(r){return r&&r.ok;});
+}
+
+function toast(t){ toastEl.textContent=t; toastEl.classList.add("show"); clearTimeout(toast._t); toast._t=setTimeout(function(){toastEl.classList.remove("show");},1600); }
+function starsHtml(n,interactive){ var h=""; for(var i=1;i<=5;i++) h+='<span class="s'+(i<=n?" on":"")+'"'+(interactive?' data-star="'+i+'"':"")+'>★</span>'; return h; }
+function visible(){ return filter==="all"?ENTRIES:ENTRIES.filter(function(e){return e.kind===filter;}); }
+
+function render(){
+  if(!me()){ app.innerHTML='<div class="card"><h2>screened</h2><p>Log the films &amp; TV you’ve watched — rate them, keep a diary. Your watch history, on your pod.</p><p class="muted">Sign in (login pill, bottom-right) to start.</p></div>'; return; }
+  var list = visible().slice().sort(function(a,b){return (b.date||"").localeCompare(a.date||"");});
+  var rated = ENTRIES.filter(function(e){return e.rating;});
+  var avg = rated.length ? (rated.reduce(function(s,e){return s+e.rating;},0)/rated.length).toFixed(1) : "–";
+  app.innerHTML =
+    '<div class="bar"><h2>Screened</h2><span class="spacer"></span>'+
+    '<span class="stats">'+ENTRIES.length+' watched · avg ★'+avg+'</span></div>'+
+    '<div class="bar">'+["all","film","tv"].map(function(f){return '<button class="chip'+(filter===f?" on":"")+'" data-f="'+f+'">'+(f==="all"?"All":f==="film"?"Films":"TV")+'</button>';}).join("")+'</div>'+
+    formCard()+
+    (list.length ? list.map(itemHtml).join("") : '<div class="card muted">Nothing logged'+(filter!=="all"?" in this filter":"")+' yet.</div>');
+  wire();
+}
+function formCard(){
+  var e = editing ? (ENTRIES.find(function(x){return x.id===editing;})||form) : form;
+  return '<div class="card">'+
+    '<div class="seg"><button data-kind="film" class="'+(e.kind!=="tv"?"on":"")+'">Film</button><button data-kind="tv" class="'+(e.kind==="tv"?"on":"")+'">TV</button></div>'+
+    '<div class="form-grid">'+
+      '<input id="f-title" placeholder="Title" value="'+esc(e.title)+'">'+
+      '<div class="row2"><input id="f-year" class="yr" placeholder="Year" value="'+esc(e.year)+'"><input id="f-date" class="dt" type="date" value="'+esc(e.date||today())+'"><span class="stars" id="f-stars">'+starsHtml(e.rating||0,true)+'</span></div>'+
+      '<input id="f-note" placeholder="Note (optional)" value="'+esc(e.note||"")+'">'+
+    '</div>'+
+    '<div class="row2" style="margin-top:.6rem"><button id="f-save">'+(editing?"Save":"Add")+'</button>'+(editing?'<button class="ghost" id="f-cancel">Cancel</button>':"")+'</div>'+
+    '<input type="hidden" id="f-kind" value="'+(e.kind==="tv"?"tv":"film")+'">'+
+  '</div>';
+}
+function itemHtml(e){
+  return '<div class="item" data-id="'+esc(e.id)+'"><div class="body"><div class="t">'+esc(e.title)+(e.year?' <span class="meta">('+esc(e.year)+')</span>':"")+'<span class="kind">'+(e.kind==="tv"?"TV":"Film")+'</span></div>'+
+    '<div class="meta">'+esc(e.date||"")+'</div>'+(e.note?'<div class="note">'+esc(e.note)+'</div>':"")+'</div>'+
+    '<span class="rt">'+(e.rating?("★".repeat(e.rating)):"")+'</span>'+
+    '<button class="del" data-del="'+esc(e.id)+'" title="Delete">✕</button></div>';
+}
+
+function wire(){
+  app.querySelectorAll("[data-f]").forEach(function(b){ b.onclick=function(){ filter=b.dataset.f; render(); }; });
+  app.querySelectorAll("[data-kind]").forEach(function(b){ b.onclick=function(){ document.getElementById("f-kind").value=b.dataset.kind; app.querySelectorAll("[data-kind]").forEach(function(x){x.classList.toggle("on",x===b);}); }; });
+  var stars=document.getElementById("f-stars");
+  if(stars) stars.querySelectorAll("[data-star]").forEach(function(s){ s.onclick=function(){ var n=+s.dataset.star; stars.innerHTML=starsHtml(n,true); stars.dataset.val=n; rewireStars(); }; });
+  function rewireStars(){ stars.querySelectorAll("[data-star]").forEach(function(s){ s.onclick=function(){ var n=+s.dataset.star; stars.innerHTML=starsHtml(n,true); stars.dataset.val=n; rewireStars(); }; }); }
+  var sv=document.getElementById("f-save"); if(sv) sv.onclick=saveEntry;
+  var cn=document.getElementById("f-cancel"); if(cn) cn.onclick=function(){ editing=null; render(); };
+  app.querySelectorAll("[data-del]").forEach(function(b){ b.onclick=function(ev){ ev.stopPropagation(); del(b.dataset.del); }; });
+  app.querySelectorAll(".item").forEach(function(it){ it.onclick=function(){ editing=it.dataset.id; render(); window.scrollTo(0,0); }; });
+}
+function curRating(){ var s=document.getElementById("f-stars"); return s&&s.dataset.val?+s.dataset.val:(s?s.querySelectorAll(".s.on").length:0); }
+function saveEntry(){
+  var title=document.getElementById("f-title").value.trim(); if(!title){ toast("Add a title"); return; }
+  var en = { id: editing||uid(), title:title, kind:document.getElementById("f-kind").value==="tv"?"tv":"film",
+    year:document.getElementById("f-year").value.trim(), date:document.getElementById("f-date").value||today(),
+    rating:curRating(), note:document.getElementById("f-note").value.trim() };
+  if(editing){ var i=ENTRIES.findIndex(function(x){return x.id===editing;}); if(i>=0) ENTRIES[i]=en; editing=null; }
+  else ENTRIES.push(en);
+  form={ title:"", kind:"film", year:"", rating:0, date:"", note:"" };
+  save().then(function(ok){ if(!ok) toast("Save failed"); }); render();
+}
+function del(id){ if(!confirm("Remove this entry?"))return; ENTRIES=ENTRIES.filter(function(e){return e.id!==id;}); if(editing===id)editing=null; save(); render(); }
+
+function start(){
+  if(!me()){ render(); return; }
+  app.innerHTML='<div class="muted" style="padding:1rem">Loading…</div>';
+  discoverStorage(me()).then(function(s){ STORAGE=s; DOCURL=s+"public/screened/screened.jsonld"; return load(); }).then(render).catch(function(e){ app.innerHTML='<div class="card muted">Could not load: '+esc(e&&e.message||e)+'</div>'; });
+}
+document.addEventListener("xlogin", start);
+document.addEventListener("xlogout", function(){ ENTRIES=[];editing=null; render(); });
+start();
+</script>
+</body>
+</html>

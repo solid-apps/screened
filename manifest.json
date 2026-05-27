@@ -1,0 +1,14 @@
+{
+  "name": "screened",
+  "short_name": "screened",
+  "description": "Log the films & TV you've watched, Letterboxd-style — rate them, keep a diary. Your watch history on your pod.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#2a3140",
+  "theme_color": "#2a3140",
+  "handles": [],
+  "icons": [
+    { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
